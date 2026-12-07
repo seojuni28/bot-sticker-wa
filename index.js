@@ -4,10 +4,6 @@ const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, download
 const pino = require('pino');
 const fs = require('fs');
 const ffmpeg = require('fluent-ffmpeg');
-const readline = require('readline');
-
-const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-const ask = (q) => new Promise(r => rl.question(q, r));
 
 async function start() {
     const { state, saveCreds } = await useMultiFileAuthState('auth');
@@ -19,10 +15,18 @@ async function start() {
     });
 
     if (!sock.authState.creds.registered) {
-        const nomor = await ask('Masukin nomor WA bot Tuan (cth 628123456789): ');
-        const code = await sock.requestPairingCode(nomor);
-        console.log('KODE PAIRING TUAN: ' + code);
-        console.log('Buka WA > Perangkat Tertaut > Tautkan dengan nomor telepon > masukin kode itu');
+        const nomor = (process.env.PHONE_NUMBER || '').trim();
+        if (!nomor) {
+            console.log('ERROR: PHONE_NUMBER belum diisi di Render, Tuan!');
+            return;
+        }
+        try {
+            const code = await sock.requestPairingCode(nomor);
+            console.log('KODE PAIRING TUAN: ' + code);
+            console.log('Buka WA > Perangkat Tertaut > Tautkan dengan nomor telepon > masukin kode itu');
+        } catch (e) {
+            console.log('Gagal minta kode pairing, Tuan, coba deploy ulang. Error:', e.message);
+        }
     }
 
     sock.ev.on('creds.update', saveCreds);
