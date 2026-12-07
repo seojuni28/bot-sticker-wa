@@ -7,7 +7,16 @@ const ffmpeg = require('fluent-ffmpeg');
 
 async function start() {
     const { state, saveCreds } = await useMultiFileAuthState('auth');
+    const { version } = await require('@whiskeysockets/baileys').fetchLatestBaileysVersion();
+    console.log('Pake WA versi:', version);
     const sock = makeWASocket({
+        version,
+        logger: pino({ level: 'silent' }),
+        printQRInTerminal: false,
+        auth: state,
+        browser: ['Ubuntu', 'Chrome', '20.0.04'],
+        syncFullHistory: false,
+        markOnlineOnConnect: false
         logger: pino({ level: 'silent' }),
         printQRInTerminal: false,
         auth: state,
