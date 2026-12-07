@@ -1,0 +1,63 @@
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, downloadMediaMessage } = require('@whiskeysockets/baileys');
+const pino = require('pino');
+const fs = require('fs');
+const ffmpeg = require('fluent-ffmpeg');
+const readline = require('readline');
+
+const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+const ask = (q) => new Promise(r => rl.question(q, r));
+
+async function start() {
+    const { state, saveCreds } = await useMultiFileAuthState('auth');
+    const sock = makeWASocket({
+        logger: pino({ level: 'silent' }),
+        printQRInTerminal: false,
+        auth: state,
+        browser: ['Bot Sticker', 'Chrome', '1.0']
+    });
+
+    if (!sock.authState.creds.registered) {
+        const nomor = await ask('Masukin nomor WA bot Tuan (cth 628123456789): ');
+        const code = await sock.requestPairingCode(nomor);
+        console.log('KODE PAIRING TUAN: ' + code);
+        console.log('Buka WA > Perangkat Tertaut > Tautkan dengan nomor telepon > masukin kode itu');
+    }
+
+    sock.ev.on('creds.update', saveCreds);
+
+    sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
+        if (connection === 'open') console.log('BOT UDAH ONLINE, TUAN!');
+        if (connection === 'close') {
+            const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
+            if (shouldReconnect) start();
+        }
+    });
+
+    sock.ev.on('messages.upsert', async ({ messages }) => {
+        const m = messages[0];
+        if (!m.message || m.key.fromMe) return;
+        const text = (m.message.conversation || m.message.extendedTextMessage?.text || m.message.imageMessage?.caption || m.message.videoMessage?.caption || '').toLowerCase();
+        const jid = m.key.remoteJid;
+
+        if (text.includes('/sticker') || text.includes('#sticker')) {
+            const msgType = m.message.imageMessage ? 'image' : m.message.videoMessage ? 'video' : null;
+            if (!msgType) return;
+            try {
+                const buffer = await downloadMediaMessage(m, 'buffer', {});
+                const input = `./temp_${Date.now()}.mp4`;
+                const output = `./temp_${Date.now()}.webp`;
+                fs.writeFileSync(input, buffer);
+
+                await new Promise((res, rej) => {
+                    ffmpeg(input)
+                        .outputOptions(['-vcodec libwebp', '-vf scale=512:512:force_original_aspect_ratio=decrease,fps=15,pad=512:512:-1:-1:color=white@0.0', '-loop 0', '-t 6', '-an', '-vsync 0'])
+                        .toFormat('webp').save(output).on('end', res).on('error', rej);
+                });
+
+                await sock.sendMessage(jid, { sticker: fs.readFileSync(output) }, { quoted: m });
+                fs.unlinkSync(input); fs.unlinkSync(output);
+            } catch (e) { console.log(e); }
+        }
+    });
+}
+start();
