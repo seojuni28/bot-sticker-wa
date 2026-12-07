@@ -19,13 +19,19 @@ async function start() {
         if (!nomor) {
             console.log('ERROR: PHONE_NUMBER belum diisi di Render, Tuan!');
             return;
-        }
-        try {
-            const code = await sock.requestPairingCode(nomor);
-            console.log('KODE PAIRING TUAN: ' + code);
-            console.log('Buka WA > Perangkat Tertaut > Tautkan dengan nomor telepon > masukin kode itu');
-        } catch (e) {
-            console.log('Gagal minta kode pairing, Tuan, coba deploy ulang. Error:', e.message);
+        }        // Coba minta kode pairing sampai 5x, kasih jeda biar WA nyambung dulu
+        for (let i = 1; i <= 5; i++) {
+            try {
+                console.log(`Lagi nyoba minta kode pairing, percobaan ke-${i}, Tuan... tunggu 5 detik`);
+                await new Promise(r => setTimeout(r, 5000));
+                const code = await sock.requestPairingCode(nomor);
+                console.log('KODE PAIRING TUAN: ' + code);
+                console.log('Buka WA > Perangkat Tertaut > Tautkan dengan nomor telepon > masukin kode itu');
+                break;
+            } catch (e) {
+                console.log(`Percobaan ke-${i} gagal, Tuan. Error: ${e.message}`);
+                if (i === 5) console.log('Udah 5x gagal, Tuan. Coba deploy ulang sekali lagi.');
+            }
         }
     }
 
