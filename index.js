@@ -1,3 +1,5 @@
+const http = require('http');
+http.createServer((req, res) => { res.writeHead(200); res.end('Bot Online, Tuan!'); }).listen(process.env.PORT || 10000);
 const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, downloadMediaMessage } = require('@whiskeysockets/baileys');
 const pino = require('pino');
 const fs = require('fs');
