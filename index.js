@@ -131,9 +131,14 @@ async function start() {
         fs.writeFileSync(input, buffer);
         if (msgType === 'video') {
           // Video dibalas stiker bersuara asli WhatsApp (animasi + audio asli video,
-          // diketuk baru bunyi). Bila gagal (mis. video tanpa audio), fallback
-          // ke stiker animasi biasa.
+          // diketuk baru bunyi). Stiker bersuara = DUA lampiran terhubung dalam satu
+          // pesan (WebP + Ogg/Opus, dihubungkan sound-sha256 di EXIF): file .webp
+          // yang berjalan sendiri (diunduh/diteruskan sebagai file) pasti bisu —
+          // suara hanya ikut bila stiker diteruskan/disimpan favorit di dalam WA.
+          // Bila gagal (mis. video tanpa audio), fallback ke stiker animasi biasa
+          // DAN beri tahu pengirimnya, supaya tidak dikira suaranya hilang.
           let terkirim = false;
+          let gagalBersuara = false;
           try {
             const { sendSoundSticker } = await import('wa-sound-sticker');
             const hasil = await sendSoundSticker(sock, jid, {
@@ -147,8 +152,15 @@ async function start() {
               quoted: m
             });
             terkirim = true;
-            console.log('Stiker bersuara terkirim, ada audio:', hasil.hasAudio);
+            console.log('Stiker bersuara terkirim, ada audio:', hasil.hasAudio,
+              '| webp:', hasil.webpBytes, 'byte | audio:', hasil.audioBytes,
+              'byte | durasi:', hasil.audioSeconds, 'dtk | sha:',
+              String(hasil.soundSha256 || '-').slice(0, 12));
+            if (!hasil.hasAudio) {
+              await sock.sendMessage(jid, { text: 'Video ini tidak ada suaranya, Tuan — stiker dikirim tanpa suara. Kirim video yang ada suaranya untuk stiker bersuara 🔊' });
+            }
           } catch (e) {
+            gagalBersuara = true;
             console.log('Gagal stiker bersuara, fallback stiker animasi:', e.message);
           }
           if (!terkirim) {
@@ -163,6 +175,9 @@ async function start() {
             if (fs.statSync(outputAnim).size > 490 * 1024) await buatAnim(10, 40);
             await tambahExifStiker(outputAnim);
             await sock.sendMessage(jid, { sticker: fs.readFileSync(outputAnim) }, { quoted: m });
+            if (gagalBersuara) {
+              await sock.sendMessage(jid, { text: 'Stiker bersuaranya gagal dibuat, Tuan — yang terkirim stiker animasi biasa tanpa suara. Coba kirim videonya sekali lagi 🙏' });
+            }
           } catch (e) {
             console.log('Gagal bikin stiker animasi:', e.message);
           } finally {
