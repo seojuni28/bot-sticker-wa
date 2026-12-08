@@ -45,6 +45,11 @@ async function tambahExifStiker(file) {
 
 const AUTH_DIR = process.env.AUTH_DIR || 'auth';
 
+// Socket aktif terbaru: setelah reconnect, start() membuat socket baru;
+// handler lama yang masih berjalan harus mengirim lewat socket terbaru ini,
+// bukan socket lama yang sudah tertutup ("Connection Closed").
+let sockAktif = null;
+
 async function start() {
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
   const { version } = await fetchLatestBaileysVersion();
@@ -59,6 +64,7 @@ async function start() {
     syncFullHistory: false,
     markOnlineOnConnect: false
   });
+  sockAktif = sock;
 
   sock.ev.on('creds.update', saveCreds);
 
@@ -126,8 +132,13 @@ async function start() {
       const stamp = Date.now();
       const input = `./temp_${stamp}.mp4`;
       const output = `./temp_${stamp}_out.webp`;
+      console.log('Proses stiker:', msgType, '| tod:', isTod, '| cmd:', isStickerCmd, '| dari:', jid);
       try {
-        const buffer = await downloadMediaMessage(m, 'buffer', {});
+        const buffer = await Promise.race([
+          downloadMediaMessage(m, 'buffer', {}),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('Timeout unduh media 45 detik')), 45000))
+        ]);
+        console.log('Media terunduh:', buffer.length, 'byte');
         fs.writeFileSync(input, buffer);
         if (msgType === 'video') {
           // Video dibalas stiker bersuara asli WhatsApp (animasi + audio asli video,
@@ -141,33 +152,43 @@ async function start() {
           let gagalBersuara = false;
           try {
             const { sendSoundSticker } = await import('wa-sound-sticker');
-            // Normalisasi volume audio dulu: konversi stiker bersuara tidak
-            // menaikkan level, jadi video bersuara pelan menghasilkan stiker
-            // yang nyaris tidak terdengar walau ikon speaker muncul. Ukur
-            // level asli (volumedetect) untuk log, lalu loudnorm ke -14 LUFS.
+            // Siapkan sumber stiker dengan CEPAT: stiker hanya memakai 6 detik
+            // pertama, jadi potong dulu, ukur level audio potongan itu
+            // (volumedetect audio saja), lalu loudnorm pada potongan itu.
+            // loudnorm pada video penuh terlalu lambat di CPU free-tier
+            // (proses ±50 detik membuat koneksi WA putus, 8 Des 2026 19:14 WIT).
             let sumberStiker = input;
             try {
+              const potong = `./temp_${stamp}_potong.mp4`;
+              await new Promise((res, rej) => {
+                ffmpeg(input)
+                  .outputOptions(['-t 6', '-c:v libx264', '-preset ultrafast', '-c:a aac', '-b:a 128k'])
+                  .save(potong).on('end', res).on('error', rej);
+              });
               const levelAsli = await new Promise((res) => {
                 let err = '';
-                ffmpeg(input).outputOptions(['-af volumedetect', '-f null']).output('-')
+                ffmpeg(potong).outputOptions(['-vn', '-af volumedetect', '-f null']).output('-')
                   .on('stderr', (l) => { err += l + '\n'; })
                   .on('end', () => res(err)).on('error', () => res(err)).run();
               });
               const mean = (levelAsli.match(/mean_volume:\s*(-?[\d.]+) dB/) || [])[1];
               const max = (levelAsli.match(/max_volume:\s*(-?[\d.]+) dB/) || [])[1];
               console.log('Level audio video asli: mean', mean ?? '?', 'dB | max', max ?? '?', 'dB');
+              // loudnorm perseptual pada potongan 6 detik saja: cepat, dan
+              // mengangkat ucapan pelan walau puncak audio sudah keras
+              // (kasus 19:13 WIT: mean -36.3 dB tapi max -1.7 dB).
               const inputNorm = `./temp_${stamp}_norm.mp4`;
               await new Promise((res, rej) => {
-                ffmpeg(input)
+                ffmpeg(potong)
                   .outputOptions(['-c:v copy', '-af loudnorm=I=-14:TP=-1.5:LRA=11', '-c:a aac', '-b:a 128k'])
                   .save(inputNorm).on('end', res).on('error', rej);
               });
               sumberStiker = inputNorm;
-              console.log('Audio dinormalisasi (loudnorm -14 LUFS) untuk stiker bersuara');
+              console.log('Audio dinormalisasi (loudnorm -14 LUFS pada potongan 6 detik)');
             } catch (e) {
-              console.log('Normalisasi audio gagal, pakai video asli:', e.message);
+              console.log('Siapkan audio gagal, pakai video asli:', e.message);
             }
-            const hasil = await sendSoundSticker(sock, jid, {
+            const kirimBersuara = () => sendSoundSticker(sockAktif || sock, jid, {
               filePath: sumberStiker,
               useVideoAudio: true,
               durationSec: 6,
@@ -177,13 +198,22 @@ async function start() {
               emojis: ['🔥'],
               quoted: m
             });
+            let hasil;
+            try {
+              hasil = await kirimBersuara();
+            } catch (e1) {
+              if (!/Connection Closed/i.test(e1.message)) throw e1;
+              console.log('Koneksi putus saat kirim stiker bersuara, coba lagi sekali...');
+              await new Promise((r) => setTimeout(r, 4000));
+              hasil = await kirimBersuara();
+            }
             terkirim = true;
             console.log('Stiker bersuara terkirim, ada audio:', hasil.hasAudio,
               '| webp:', hasil.webpBytes, 'byte | audio:', hasil.audioBytes,
               'byte | durasi:', hasil.audioSeconds, 'dtk | sha:',
               String(hasil.soundSha256 || '-').slice(0, 12));
             if (!hasil.hasAudio) {
-              await sock.sendMessage(jid, { text: 'Video ini tidak ada suaranya, Tuan — stiker dikirim tanpa suara. Kirim video yang ada suaranya untuk stiker bersuara 🔊' });
+              await (sockAktif || sock).sendMessage(jid, { text: 'Video ini tidak ada suaranya, Tuan — stiker dikirim tanpa suara. Kirim video yang ada suaranya untuk stiker bersuara 🔊' });
             }
           } catch (e) {
             gagalBersuara = true;
@@ -200,9 +230,9 @@ async function start() {
             await buatAnim(15, 60);
             if (fs.statSync(outputAnim).size > 490 * 1024) await buatAnim(10, 40);
             await tambahExifStiker(outputAnim);
-            await sock.sendMessage(jid, { sticker: fs.readFileSync(outputAnim) }, { quoted: m });
+            await (sockAktif || sock).sendMessage(jid, { sticker: fs.readFileSync(outputAnim) }, { quoted: m });
             if (gagalBersuara) {
-              await sock.sendMessage(jid, { text: 'Stiker bersuaranya gagal dibuat, Tuan — yang terkirim stiker animasi biasa tanpa suara. Coba kirim videonya sekali lagi 🙏' });
+              await (sockAktif || sock).sendMessage(jid, { text: 'Stiker bersuaranya gagal dibuat, Tuan — yang terkirim stiker animasi biasa tanpa suara. Coba kirim videonya sekali lagi 🙏' });
             }
           } catch (e) {
             console.log('Gagal bikin stiker animasi:', e.message);
@@ -218,19 +248,19 @@ async function start() {
               .toFormat('webp').save(output).on('end', res).on('error', rej);
           });
           await tambahExifStiker(output);
-          await sock.sendMessage(jid, { sticker: fs.readFileSync(output) }, { quoted: m });
+          await (sockAktif || sock).sendMessage(jid, { sticker: fs.readFileSync(output) }, { quoted: m });
         }
         if (isTod) {
           const ownerNumber = (process.env.PHONE_NUMBER || '').replace(/\D/g, '');
           const senderJid = m.key.participant || m.key.remoteJid || '';
           const senderNumber = senderJid.split('@')[0].split(':')[0];
           const isOwner = m.key.fromMe || senderNumber === ownerNumber;
-          await sock.sendMessage(jid, { text: isOwner ? 'siap tuan' : 'nih tod' });
+          await (sockAktif || sock).sendMessage(jid, { text: isOwner ? 'siap tuan' : 'nih tod' });
         }
       } catch (e) {
         console.log('Gagal bikin stiker:', e.message);
       } finally {
-        for (const f of [input, output, `./temp_${stamp}_norm.mp4`]) { try { fs.unlinkSync(f); } catch (_) {} }
+        for (const f of [input, output, `./temp_${stamp}_norm.mp4`, `./temp_${stamp}_potong.mp4`]) { try { fs.unlinkSync(f); } catch (_) {} }
       }
     }
   });
