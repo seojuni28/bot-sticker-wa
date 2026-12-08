@@ -85,19 +85,24 @@ async function start() {
 
   sock.ev.on('messages.upsert', async ({ messages }) => {
     const m = messages[0];
-    if (!m.message || m.key.fromMe) return;
+    if (!m.message) return;
 
     const text = (m.message.conversation || m.message.extendedTextMessage?.text || m.message.imageMessage?.caption || m.message.videoMessage?.caption || '').toLowerCase();
     const jid = m.key.remoteJid;
+    const msgType = m.message.imageMessage ? 'image' : m.message.videoMessage ? 'video' : null;
+    const isTod = /\btod\b/.test(text);
+    const isStickerCmd = text.includes('/sticker') || text.includes('#sticker');
 
-    if (text === 'ping') {
+    // Pesan dari nomor sendiri (fromMe) hanya diproses untuk command tod/sticker
+    // bermedia, supaya Tuan bisa memicu bot dari HP-nya sendiri tanpa loop.
+    if (m.key.fromMe && !(msgType && (isTod || isStickerCmd))) return;
+
+    if (!m.key.fromMe && text === 'ping') {
       await sock.sendMessage(jid, { text: 'Pong! Bot aktif ✅' });
       return;
     }
 
-    if (text.includes('/sticker') || text.includes('#sticker')) {
-      const msgType = m.message.imageMessage ? 'image' : m.message.videoMessage ? 'video' : null;
-      if (!msgType) return;
+    if (msgType && (isTod || isStickerCmd)) {
       const stamp = Date.now();
       const input = `./temp_${stamp}.mp4`;
       const output = `./temp_${stamp}.webp`;
@@ -110,6 +115,13 @@ async function start() {
             .toFormat('webp').save(output).on('end', res).on('error', rej);
         });
         await sock.sendMessage(jid, { sticker: fs.readFileSync(output) }, { quoted: m });
+        if (isTod) {
+          const ownerNumber = (process.env.PHONE_NUMBER || '').replace(/\D/g, '');
+          const senderJid = m.key.participant || m.key.remoteJid || '';
+          const senderNumber = senderJid.split('@')[0].split(':')[0];
+          const isOwner = m.key.fromMe || senderNumber === ownerNumber;
+          await sock.sendMessage(jid, { text: isOwner ? 'siap tuan' : 'nih tod' });
+        }
       } catch (e) {
         console.log('Gagal bikin stiker:', e.message);
       } finally {
