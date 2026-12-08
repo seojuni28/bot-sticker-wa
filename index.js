@@ -24,6 +24,9 @@ const ffmpeg = require('fluent-ffmpeg');
 ffmpeg.setFfmpegPath(require('ffmpeg-static'));
 const webp = require('node-webpmux');
 
+// wa-sound-sticker memanggil 'ffmpeg' dari PATH; arahkan ke ffmpeg-static.
+process.env.PATH = require('path').dirname(require('ffmpeg-static')) + ':' + (process.env.PATH || '');
+
 // Sisipkan metadata pack stiker (nama pack + publisher) seperti stiker WA pada umumnya.
 async function tambahExifStiker(file) {
   const img = new webp.Image();
@@ -127,8 +130,28 @@ async function start() {
         const buffer = await downloadMediaMessage(m, 'buffer', {});
         fs.writeFileSync(input, buffer);
         if (msgType === 'video') {
-          // Video dibalas stiker animasi (bergerak, seperti stiker WA pada umumnya).
-          // Tanpa video bersuara (keputusan Tuan 2026-12-08).
+          // Video dibalas stiker bersuara asli WhatsApp (animasi + audio asli video,
+          // diketuk baru bunyi). Bila gagal (mis. video tanpa audio), fallback
+          // ke stiker animasi biasa.
+          let terkirim = false;
+          try {
+            const { sendSoundSticker } = await import('wa-sound-sticker');
+            const hasil = await sendSoundSticker(sock, jid, {
+              filePath: input,
+              useVideoAudio: true,
+              durationSec: 6,
+              maxDurationSec: 6,
+              packName: 'Bot Sticker WA',
+              publisher: 'Gamer Karbitan',
+              emojis: ['🔥'],
+              quoted: m
+            });
+            terkirim = true;
+            console.log('Stiker bersuara terkirim, ada audio:', hasil.hasAudio);
+          } catch (e) {
+            console.log('Gagal stiker bersuara, fallback stiker animasi:', e.message);
+          }
+          if (!terkirim) {
           const outputAnim = `./temp_${stamp}_anim.webp`;
           const buatAnim = (fps, q) => new Promise((res, rej) => {
             ffmpeg(input)
@@ -144,6 +167,7 @@ async function start() {
             console.log('Gagal bikin stiker animasi:', e.message);
           } finally {
             try { fs.unlinkSync(outputAnim); } catch (_) {}
+          }
           }
         } else {
           // Foto dibalas stiker.
