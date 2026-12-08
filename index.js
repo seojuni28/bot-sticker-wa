@@ -141,8 +141,34 @@ async function start() {
           let gagalBersuara = false;
           try {
             const { sendSoundSticker } = await import('wa-sound-sticker');
+            // Normalisasi volume audio dulu: konversi stiker bersuara tidak
+            // menaikkan level, jadi video bersuara pelan menghasilkan stiker
+            // yang nyaris tidak terdengar walau ikon speaker muncul. Ukur
+            // level asli (volumedetect) untuk log, lalu loudnorm ke -14 LUFS.
+            let sumberStiker = input;
+            try {
+              const levelAsli = await new Promise((res) => {
+                let err = '';
+                ffmpeg(input).outputOptions(['-af volumedetect', '-f null']).output('-')
+                  .on('stderr', (l) => { err += l + '\n'; })
+                  .on('end', () => res(err)).on('error', () => res(err)).run();
+              });
+              const mean = (levelAsli.match(/mean_volume:\s*(-?[\d.]+) dB/) || [])[1];
+              const max = (levelAsli.match(/max_volume:\s*(-?[\d.]+) dB/) || [])[1];
+              console.log('Level audio video asli: mean', mean ?? '?', 'dB | max', max ?? '?', 'dB');
+              const inputNorm = `./temp_${stamp}_norm.mp4`;
+              await new Promise((res, rej) => {
+                ffmpeg(input)
+                  .outputOptions(['-c:v copy', '-af loudnorm=I=-14:TP=-1.5:LRA=11', '-c:a aac', '-b:a 128k'])
+                  .save(inputNorm).on('end', res).on('error', rej);
+              });
+              sumberStiker = inputNorm;
+              console.log('Audio dinormalisasi (loudnorm -14 LUFS) untuk stiker bersuara');
+            } catch (e) {
+              console.log('Normalisasi audio gagal, pakai video asli:', e.message);
+            }
             const hasil = await sendSoundSticker(sock, jid, {
-              filePath: input,
+              filePath: sumberStiker,
               useVideoAudio: true,
               durationSec: 6,
               maxDurationSec: 6,
@@ -204,7 +230,7 @@ async function start() {
       } catch (e) {
         console.log('Gagal bikin stiker:', e.message);
       } finally {
-        for (const f of [input, output]) { try { fs.unlinkSync(f); } catch (_) {} }
+        for (const f of [input, output, `./temp_${stamp}_norm.mp4`]) { try { fs.unlinkSync(f); } catch (_) {} }
       }
     }
   });
