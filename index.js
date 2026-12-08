@@ -42,33 +42,33 @@ async function start() {
 
   sock.ev.on('creds.update', saveCreds);
 
-  // Kalau belum terdaftar, minta pairing code
-  if (!state.creds.registered) {
+  // Kalau belum terdaftar, minta pairing code SETELAH socket terhubung
+  // (event qr muncul). Minta kode sebelum koneksi terbuka bikin
+  // requestPairingCode gagal "Connection Closed".
+  let pairingDiminta = false;
+  async function mintaPairingCode() {
+    if (pairingDiminta || state.creds.registered) return;
+    pairingDiminta = true;
     const nomor = (process.env.PHONE_NUMBER || '').trim();
     if (!nomor) {
-      console.log('ERROR: PHONE_NUMBER belum diisi di Render, Tuan! Isi di Environment, format 62xxxxxxxxxxx tanpa +.');
-    } else {
-      console.log('Belum terdaftar, lagi nyoba minta kode pairing...');
-      for (let i = 1; i <= 5; i++) {
-        try {
-          console.log(`Percobaan ke-${i}, tunggu 5 detik...`);
-          await new Promise(r => setTimeout(r, 5000));
-          const code = await sock.requestPairingCode(nomor);
-          console.log('=====================================');
-          console.log('KODE PAIRING TUAN: ' + code);
-          console.log('Buka WA > Perangkat Tertaut > Tautkan dengan nomor telepon > masukin kode itu');
-          console.log('=====================================');
-          break;
-        } catch (e) {
-          console.log(`Percobaan ke-${i} gagal. Error: ${e.message}`);
-          if (i === 5) console.log('Udah 5x gagal, Tuan. Coba deploy ulang sekali lagi.');
-        }
-      }
+      console.log('ERROR: PHONE_NUMBER belum diisi di Render, Tuan! Isi di Environment, format kode negara + nomor tanpa + (mis. 81xxxxxxxxxx atau 62xxxxxxxxxxx).');
+      return;
+    }
+    try {
+      const code = await sock.requestPairingCode(nomor);
+      console.log('=====================================');
+      console.log('KODE PAIRING TUAN: ' + code);
+      console.log('Buka WA > Perangkat Tertaut > Tautkan dengan nomor telepon > masukin kode itu');
+      console.log('=====================================');
+    } catch (e) {
+      pairingDiminta = false;
+      console.log('Gagal minta kode pairing:', e.message);
     }
   }
 
   sock.ev.on('connection.update', (update) => {
-    const { connection, lastDisconnect } = update;
+    const { connection, lastDisconnect, qr } = update;
+    if (qr) mintaPairingCode();
     if (connection === 'close') {
       const reason = lastDisconnect?.error?.output?.statusCode;
       console.log('Koneksi ketutup, reason:', reason, lastDisconnect?.error?.message);
