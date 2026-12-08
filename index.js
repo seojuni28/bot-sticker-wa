@@ -22,6 +22,23 @@ const pino = require('pino');
 const fs = require('fs');
 const ffmpeg = require('fluent-ffmpeg');
 ffmpeg.setFfmpegPath(require('ffmpeg-static'));
+const webp = require('node-webpmux');
+
+// Sisipkan metadata pack stiker (nama pack + publisher) seperti stiker WA pada umumnya.
+async function tambahExifStiker(file) {
+  const img = new webp.Image();
+  await img.load(file);
+  const json = JSON.stringify({
+    'sticker-pack-id': 'bot-sticker-wa',
+    'sticker-pack-name': 'Bot Sticker WA',
+    'sticker-pack-publisher': 'Gamer Karbitan',
+    'emojis': ['🔥']
+  });
+  const exifAttr = Buffer.from([0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00]);
+  exifAttr.writeUIntLE(Buffer.byteLength(json), 14, 4);
+  img.exif = Buffer.concat([exifAttr, Buffer.from(json)]);
+  await img.save(file);
+}
 
 const AUTH_DIR = process.env.AUTH_DIR || 'auth';
 
@@ -110,8 +127,24 @@ async function start() {
         const buffer = await downloadMediaMessage(m, 'buffer', {});
         fs.writeFileSync(input, buffer);
         if (msgType === 'video') {
-          // Video dibalas video persegi yang dipangkas (maks 6 detik) + dikompres
-          // dengan suara asli (stiker WebP tidak bisa bersuara).
+          // Video dibalas stiker animasi (bergerak, seperti stiker WA pada umumnya)
+          // plus video persegi bersuara (stiker WebP tidak bisa bersuara).
+          const outputAnim = `./temp_${stamp}_anim.webp`;
+          const buatAnim = (fps, q) => new Promise((res, rej) => {
+            ffmpeg(input)
+              .outputOptions(['-t 6', `-vf scale=512:512:force_original_aspect_ratio=decrease,fps=${fps},pad=512:512:-1:-1:color=white@0.0`, '-vcodec libwebp', '-loop 0', `-q:v ${q}`, '-an', '-vsync 0'])
+              .toFormat('webp').save(outputAnim).on('end', res).on('error', rej);
+          });
+          try {
+            await buatAnim(15, 60);
+            if (fs.statSync(outputAnim).size > 490 * 1024) await buatAnim(10, 40);
+            await tambahExifStiker(outputAnim);
+            await sock.sendMessage(jid, { sticker: fs.readFileSync(outputAnim) }, { quoted: m });
+          } catch (e) {
+            console.log('Gagal bikin stiker animasi:', e.message);
+          } finally {
+            try { fs.unlinkSync(outputAnim); } catch (_) {}
+          }
           await new Promise((res, rej) => {
             ffmpeg(input)
               .outputOptions(['-t 6', '-vf scale=512:512:force_original_aspect_ratio=decrease,fps=30,pad=512:512:-1:-1:color=black', '-c:v libx264', '-crf 28', '-preset veryfast', '-c:a aac', '-b:a 96k', '-movflags +faststart'])
@@ -125,6 +158,7 @@ async function start() {
               .outputOptions(['-vcodec libwebp', '-vf scale=512:512:force_original_aspect_ratio=decrease,fps=15,pad=512:512:-1:-1:color=white@0.0', '-loop 0', '-t 6', '-an', '-vsync 0'])
               .toFormat('webp').save(output).on('end', res).on('error', rej);
           });
+          await tambahExifStiker(output);
           await sock.sendMessage(jid, { sticker: fs.readFileSync(output) }, { quoted: m });
         }
         if (isTod) {
