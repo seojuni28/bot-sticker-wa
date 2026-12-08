@@ -105,32 +105,27 @@ async function start() {
     if (msgType && (isTod || isStickerCmd)) {
       const stamp = Date.now();
       const input = `./temp_${stamp}.mp4`;
-      const output = `./temp_${stamp}.webp`;
+      const output = `./temp_${stamp}.${msgType === 'video' ? 'mp4' : 'webp'}`;
       try {
         const buffer = await downloadMediaMessage(m, 'buffer', {});
         fs.writeFileSync(input, buffer);
-        await new Promise((res, rej) => {
-          ffmpeg(input)
-            .outputOptions(['-vcodec libwebp', '-vf scale=512:512:force_original_aspect_ratio=decrease,fps=15,pad=512:512:-1:-1:color=white@0.0', '-loop 0', '-t 6', '-an', '-vsync 0'])
-            .toFormat('webp').save(output).on('end', res).on('error', rej);
-        });
-        await sock.sendMessage(jid, { sticker: fs.readFileSync(output) }, { quoted: m });
-        // Stiker WebP tidak bisa bersuara; untuk video, kirim juga versi video
-        // yang dipangkas (maks 6 detik) + dikompres persegi 512x512 dengan suara asli.
         if (msgType === 'video') {
-          const outputVideo = `./temp_${stamp}_video.mp4`;
-          try {
-            await new Promise((res, rej) => {
-              ffmpeg(input)
-                .outputOptions(['-t 6', '-vf scale=512:512:force_original_aspect_ratio=decrease,fps=30,pad=512:512:-1:-1:color=black', '-c:v libx264', '-crf 28', '-preset veryfast', '-c:a aac', '-b:a 96k', '-movflags +faststart'])
-                .toFormat('mp4').save(outputVideo).on('end', res).on('error', rej);
-            });
-            await sock.sendMessage(jid, { video: fs.readFileSync(outputVideo) }, { quoted: m });
-          } catch (e) {
-            console.log('Gagal bikin video bersuara:', e.message);
-          } finally {
-            try { fs.unlinkSync(outputVideo); } catch (_) {}
-          }
+          // Video dibalas video persegi yang dipangkas (maks 6 detik) + dikompres
+          // dengan suara asli (stiker WebP tidak bisa bersuara).
+          await new Promise((res, rej) => {
+            ffmpeg(input)
+              .outputOptions(['-t 6', '-vf scale=512:512:force_original_aspect_ratio=decrease,fps=30,pad=512:512:-1:-1:color=black', '-c:v libx264', '-crf 28', '-preset veryfast', '-c:a aac', '-b:a 96k', '-movflags +faststart'])
+              .toFormat('mp4').save(output).on('end', res).on('error', rej);
+          });
+          await sock.sendMessage(jid, { video: fs.readFileSync(output) }, { quoted: m });
+        } else {
+          // Foto dibalas stiker.
+          await new Promise((res, rej) => {
+            ffmpeg(input)
+              .outputOptions(['-vcodec libwebp', '-vf scale=512:512:force_original_aspect_ratio=decrease,fps=15,pad=512:512:-1:-1:color=white@0.0', '-loop 0', '-t 6', '-an', '-vsync 0'])
+              .toFormat('webp').save(output).on('end', res).on('error', rej);
+          });
+          await sock.sendMessage(jid, { sticker: fs.readFileSync(output) }, { quoted: m });
         }
         if (isTod) {
           const ownerNumber = (process.env.PHONE_NUMBER || '').replace(/\D/g, '');
