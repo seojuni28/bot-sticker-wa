@@ -11,7 +11,7 @@ http.createServer((req, res) => { res.writeHead(200); res.end('Bot Online, Tuan!
 // memakai RENDER_EXTERNAL_URL (disediakan Render) agar bot tetap terjaga.
 const SELF_URL = process.env.RENDER_EXTERNAL_URL;
 if (SELF_URL) {
-  setInterval() => {
+  setInterval(() => {
     https.get(SELF_URL, (r) => { r.resume(); }).on('error', () => {});
   }, 10 * 60 * 1000);
   console.log('Keep-alive aktif:', SELF_URL);
