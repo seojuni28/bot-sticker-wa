@@ -122,13 +122,13 @@ async function start() {
     if (msgType && (isTod || isStickerCmd)) {
       const stamp = Date.now();
       const input = `./temp_${stamp}.mp4`;
-      const output = `./temp_${stamp}_out.${msgType === 'video' ? 'mp4' : 'webp'}`;
+      const output = `./temp_${stamp}_out.webp`;
       try {
         const buffer = await downloadMediaMessage(m, 'buffer', {});
         fs.writeFileSync(input, buffer);
         if (msgType === 'video') {
-          // Video dibalas stiker animasi (bergerak, seperti stiker WA pada umumnya)
-          // plus video persegi bersuara (stiker WebP tidak bisa bersuara).
+          // Video dibalas stiker animasi (bergerak, seperti stiker WA pada umumnya).
+          // Tanpa video bersuara (keputusan Tuan 2026-12-08).
           const outputAnim = `./temp_${stamp}_anim.webp`;
           const buatAnim = (fps, q) => new Promise((res, rej) => {
             ffmpeg(input)
@@ -145,12 +145,6 @@ async function start() {
           } finally {
             try { fs.unlinkSync(outputAnim); } catch (_) {}
           }
-          await new Promise((res, rej) => {
-            ffmpeg(input)
-              .outputOptions(['-t 6', '-vf scale=512:512:force_original_aspect_ratio=decrease,fps=30,pad=512:512:-1:-1:color=black', '-c:v libx264', '-crf 28', '-preset veryfast', '-c:a aac', '-b:a 96k', '-movflags +faststart'])
-              .toFormat('mp4').save(output).on('end', res).on('error', rej);
-          });
-          await sock.sendMessage(jid, { video: fs.readFileSync(output) }, { quoted: m });
         } else {
           // Foto dibalas stiker.
           await new Promise((res, rej) => {
