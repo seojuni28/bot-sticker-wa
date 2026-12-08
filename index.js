@@ -105,7 +105,7 @@ async function start() {
     if (msgType && (isTod || isStickerCmd)) {
       const stamp = Date.now();
       const input = `./temp_${stamp}.mp4`;
-      const output = `./temp_${stamp}.${msgType === 'video' ? 'mp4' : 'webp'}`;
+      const output = `./temp_${stamp}_out.${msgType === 'video' ? 'mp4' : 'webp'}`;
       try {
         const buffer = await downloadMediaMessage(m, 'buffer', {});
         fs.writeFileSync(input, buffer);
